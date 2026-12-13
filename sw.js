@@ -1,5 +1,5 @@
-const CACHE = 'repairs-v11';
-const FILES = ['./', './index.html', './styles.css', './app.js?v=11', './manifest.webmanifest', './icon.svg'];
+const CACHE = 'repairs-v12';
+const FILES = ['./', './index.html', './styles.css', './app.js?v=12', './manifest.webmanifest', './icon.svg'];
 self.addEventListener('install', event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES))));
 self.addEventListener('activate', event => event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))));
 self.addEventListener('fetch', event => {
@@ -10,3 +10,4 @@ self.addEventListener('fetch', event => {
     return response;
   }).catch(() => caches.match(event.request).then(hit => hit || caches.match('./index.html'))));
 });
+
