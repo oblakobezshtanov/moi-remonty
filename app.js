@@ -31,6 +31,7 @@ let tokenClient;
 let tokenPromise;
 let connectedEmail = localStorage.getItem(CONNECTED_EMAIL_KEY) || '';
 let profitPeriod = { type: 'week', from: '', to: '' };
+let cloudRefreshInProgress = false;
 
 function readJson(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }
@@ -660,6 +661,44 @@ async function loadJobsFromSheet(showMessage = true) {
   if (showMessage) toast(`Загружено заявок: ${cloudJobs.length}`);
 }
 
+function needsCalendarEvent(job) {
+  if (!job || job.calendarEventId || job.status !== DEFAULT_STATUS) return false;
+  if (!job.scheduledDate || !job.scheduledFrom || !job.scheduledTo) return false;
+  const start = new Date(`${job.scheduledDate}T${job.scheduledFrom}:00`);
+  if (Number.isNaN(start.getTime())) return false;
+  return start.getTime() >= Date.now() - 2 * 60 * 60 * 1000;
+}
+
+async function syncMissingCalendarEvents() {
+  const missing = jobs.filter(needsCalendarEvent);
+  for (const job of missing) await syncJob(job.id, { quiet: true });
+}
+
+async function waitForGoogleLogin(timeoutMs = 8000) {
+  const startedAt = Date.now();
+  while (!initGoogleLogin() && Date.now() - startedAt < timeoutMs) {
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  return initGoogleLogin();
+}
+
+async function autoRefreshCloudJobs() {
+  if (cloudRefreshInProgress || connectedEmail !== ALLOWED_EMAIL || !navigator.onLine) return false;
+  cloudRefreshInProgress = true;
+  try {
+    if (!await waitForGoogleLogin()) return false;
+    await requestGoogleAccess();
+    await loadJobsFromSheet(false);
+    await syncMissingCalendarEvents();
+    await syncPendingJobs();
+    return true;
+  } catch {
+    return false;
+  } finally {
+    cloudRefreshInProgress = false;
+  }
+}
+
 async function syncPendingJobs() {
   const pending = jobs.filter(job => !job.synced);
   for (const job of pending) await syncJob(job.id, { quiet: true });
@@ -1069,5 +1108,13 @@ migratePhotosFromLocalStorage();
 const shared = parseSharedData();
 if (shared) openNewJob(shared);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');
+autoRefreshCloudJobs();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') autoRefreshCloudJobs();
+});
+setInterval(() => {
+  if (document.visibilityState === 'visible') autoRefreshCloudJobs();
+}, 5 * 60 * 1000);
 setInterval(checkReminders, 60 * 1000);
 checkReminders();
+
